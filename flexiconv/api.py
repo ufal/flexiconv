@@ -48,7 +48,7 @@ def _default_ext_for_format(fmt_name: str) -> str:
     _FMT = {
         "teitok": ".xml", "tei": ".xml", "rtf": ".rtf", "txt": ".txt",
         "html": ".html", "hocr": ".hocr", "conllu": ".conllu", "srt": ".srt",
-        "doreco": ".eaf", "exb": ".exb", "docx": ".docx",
+        "doreco": ".eaf", "exb": ".exb", "eaf": ".eaf", "textgrid": ".TextGrid", "docx": ".docx",
     }
     return _FMT.get((fmt_name or "").lower(), ".xml")
 

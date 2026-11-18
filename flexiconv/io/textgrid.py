@@ -17,7 +17,13 @@ from typing import Any, Dict, List, Optional, Tuple
 from lxml import etree
 
 from ..core.model import Anchor, AnchorType, Document, MediaResource, Node, Timeline
+from . import provenance, spoken
 from .teitok_xml import _ensure_tei_header
+
+
+NOTICE_TIER = "notice"
+NOTICE_SEP = " || "
+WORDS_SUFFIX = "@words"
 
 
 def _unquote(s: str) -> str:
@@ -135,6 +141,7 @@ def _textgrid_to_tei_tree(
     export_tiers: Optional[List[int]] = None,
     exclude_pattern: Optional[str] = None,
     tier_names: Optional[Dict[int, str]] = None,
+    meta: Optional[dict] = None,
 ) -> etree._Element:
     """
     Build a TEI tree for a TextGrid file.
@@ -149,10 +156,18 @@ def _textgrid_to_tei_tree(
 
     if tier_names is None:
         tier_names = {}
+    # Tiers written by save_textgrid: the licence/provenance notice, and word tiers that repeat the utterances.
+    notice: List[str] = []
+    for tier in tiers:
+        if tier.get("name") == NOTICE_TIER:
+            notice = [ln for iv in tier.get("intervals", []) for ln in (iv.get("text") or "").split(NOTICE_SEP)]
     if export_tiers is not None:
         tier_indices = set(export_tiers)
     else:
-        tier_indices = set(range(1, len(tiers) + 1))
+        tier_indices = {
+            i for i, t in enumerate(tiers, start=1)
+            if t.get("name") != NOTICE_TIER and not str(t.get("name", "")).endswith(WORDS_SUFFIX)
+        }
 
     exclude_re = re.compile(exclude_pattern) if exclude_pattern else None
 
@@ -191,6 +206,9 @@ def _textgrid_to_tei_tree(
     header = etree.SubElement(tei, "teiHeader")
     when_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     _ensure_tei_header(tei, source_filename=base, when=when_iso)
+
+    if notice:
+        provenance.restore(tei, meta if meta is not None else {}, notice)
 
     ext = (audio_ext or "wav").lstrip(".")
     if audio_path:
@@ -283,8 +301,10 @@ def load_textgrid(
     Same pattern as SRT/EAF: TEI tree in document.meta['_teitok_tei_root'], plus
     media, timeline, and 'utterances' layer with TIME anchors for downstream export.
     """
+    restored: dict = {}
     tei_root = _textgrid_to_tei_tree(
         path,
+        meta=restored,
         audio_path=audio_path,
         audio_ext=audio_ext,
         export_tiers=export_tiers,
@@ -295,6 +315,7 @@ def load_textgrid(
     if doc_id is None:
         doc_id = path
     doc = Document(id=doc_id)
+    doc.meta.update(restored)
     doc.meta["source_filename"] = os.path.basename(path)
     doc.meta["_teitok_tei_root"] = tei_root
 
@@ -380,3 +401,67 @@ def load_textgrid(
             utter_layer.nodes[node.id] = node
 
     return doc
+
+
+def _quote(text: str) -> str:
+    return '"' + text.replace('"', '""') + '"'
+
+
+def _tier_block(index: int, name: str, xmax: float, intervals: List[Tuple[float, float, str]]) -> List[str]:
+    """One IntervalTier in Praat's long text format; gaps between the intervals become empty intervals."""
+    filled: List[Tuple[float, float, str]] = []
+    cursor = 0.0
+    for start, end, text in intervals:
+        start = max(start, cursor)
+        if end <= start:
+            continue
+        if start > cursor:
+            filled.append((cursor, start, ""))
+        filled.append((start, end, text))
+        cursor = end
+    if cursor < xmax:
+        filled.append((cursor, xmax, ""))
+    lines = [
+        f"    item [{index}]:",
+        '        class = "IntervalTier"',
+        f"        name = {_quote(name)}",
+        "        xmin = 0",
+        f"        xmax = {xmax:g}",
+        f"        intervals: size = {len(filled)}",
+    ]
+    for n, (start, end, text) in enumerate(filled, start=1):
+        lines += [f"        intervals [{n}]:", f"            xmin = {start:g}", f"            xmax = {end:g}", f"            text = {_quote(text)}"]
+    return lines
+
+
+def save_textgrid(doc: Document, path: str) -> None:
+    """Write a spoken TEITOK document as a Praat TextGrid (long text format).
+
+    One utterance tier per speaker and, when the words carry times, a '<who>@words' tier (words,
+    pauses and fillers).  Licence/provenance statements go into a final tier 'notice' with one
+    interval over the whole file, its lines separated by ' || '.
+    """
+    tei_root = spoken.tei_of(doc)
+    us = spoken.timed_utterances(tei_root)
+    xmax = max(max(u.end for u in us), max((i.end or 0.0) for u in us for i in u.items))
+    tiers: List[Tuple[str, List[Tuple[float, float, str]]]] = []
+    for code in spoken.speakers(us):
+        mine = [u for u in us if (u.who or "SPK") == code]
+        tiers.append((code, [(u.start, u.end, u.text(verbatim=True)) for u in mine]))
+        words = []
+        for u in mine:
+            for it in u.items:
+                if it.start is None or it.end is None:
+                    continue
+                words.append((it.start, it.end, it.text if it.kind == "word" else f"({it.text})" if it.kind == "pause" else f"(({it.text}))"))
+        if words:
+            tiers.append((code + WORDS_SUFFIX, words))
+    notice = provenance.notice_lines(doc.meta)
+    if notice:
+        tiers.append((NOTICE_TIER, [(0.0, xmax, NOTICE_SEP.join(notice))]))
+
+    lines = ['File type = "ooTextFile"', 'Object class = "TextGrid"', "", "xmin = 0", f"xmax = {xmax:g}", "tiers? <exists>", f"size = {len(tiers)}", "item []:"]
+    for index, (name, intervals) in enumerate(tiers, start=1):
+        lines += _tier_block(index, name, xmax, intervals)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")

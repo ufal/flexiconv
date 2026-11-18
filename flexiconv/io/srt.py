@@ -22,6 +22,7 @@ from typing import List, Optional, Tuple
 from lxml import etree
 
 from ..core.model import Anchor, AnchorType, Document, MediaResource, Node, Timeline
+from . import provenance, spoken
 from .teitok_xml import _ensure_tei_header
 
 
@@ -84,7 +85,7 @@ def _parse_srt_blocks(text: str) -> List[Tuple[str, float, float, str]]:
         end = _time_to_seconds(eh, em, es, ems)
         # Remaining lines are the subtitle text; join with spaces.
         text_lines = [ln.strip() for ln in block[2:] if ln.strip()]
-        txt = " ".join(text_lines)
+        txt = "\n".join(text_lines) if text_lines and provenance.is_notice_text(text_lines[0]) else " ".join(text_lines)
         if not txt:
             continue
         result.append((n_line, start, end, txt))
@@ -96,6 +97,7 @@ def _srt_to_tei_tree(
     *,
     audio_path: Optional[str] = None,
     audio_ext: Optional[str] = None,
+    meta: Optional[dict] = None,
 ) -> etree._Element:
     """
     Build a TEI tree for an SRT file:
@@ -123,6 +125,10 @@ def _srt_to_tei_tree(
         content = f.read()
 
     segments = _parse_srt_blocks(content)
+    # A first cue written by save_srt carries the licence/provenance statements.
+    notice = None
+    if segments and provenance.is_notice_text(segments[0][3]):
+        notice = segments.pop(0)[3].splitlines()
 
     # Derive audio filename and extension from path or default.
     base = os.path.basename(path)
@@ -165,6 +171,9 @@ def _srt_to_tei_tree(
     change = etree.SubElement(rev, "change", who="flexiconv", when=today)
     change.text = f"Converted from SRT file {base}"
 
+    if notice:
+        provenance.restore(tei, meta if meta is not None else {}, notice)
+
     text_el = etree.SubElement(tei, "text")
     for n_str, start, end, txt in segments:
         # Flush each <u> onto its own line for readability, similar to how we
@@ -206,11 +215,13 @@ def load_srt(
 
     This makes it possible in principle to convert SRT → ELAN via FPM in a later step.
     """
-    tei_root = _srt_to_tei_tree(path, audio_path=audio_path, audio_ext=audio_ext)
+    restored: dict = {}
+    tei_root = _srt_to_tei_tree(path, audio_path=audio_path, audio_ext=audio_ext, meta=restored)
 
     if doc_id is None:
         doc_id = path
     doc = Document(id=doc_id)
+    doc.meta.update(restored)
     doc.meta["source_filename"] = os.path.basename(path)
     doc.meta["_teitok_tei_root"] = tei_root
 
@@ -240,7 +251,7 @@ def load_srt(
         utter_layer = doc.get_or_create_layer("utterances")
         text_el = tei_root.find(".//text")
         if text_el is not None:
-            for u in text_el.findall("u") or []:
+            for u in text_el.iter("u"):
                 start_str = u.get("start") or "0"
                 end_str = u.get("end") or "0"
                 try:
@@ -287,23 +298,12 @@ def save_srt(document: Document, path: str) -> None:
 
     tei_root = document.meta.get("_teitok_tei_root")
     if isinstance(tei_root, etree._Element):
-        text_el = tei_root.find(".//text")
-        if text_el is not None:
-            for u in text_el.findall("u") or []:
-                start_str = u.get("start") or "0"
-                end_str = u.get("end") or "0"
-                try:
-                    start = float(start_str)
-                except ValueError:
-                    start = 0.0
-                try:
-                    end = float(end_str)
-                except ValueError:
-                    end = start
-                txt = "".join(u.itertext()).strip()
-                if not txt:
-                    continue
-                segments.append((start, end, txt))
+        for u in spoken.utterances(tei_root):
+            txt = u.text()
+            if not txt:
+                continue
+            start = u.start or 0.0
+            segments.append((start, u.end if u.end is not None else start, txt))
 
     # Fallback: use 'utterances' layer with TIME anchors.
     if not segments:
@@ -324,6 +324,12 @@ def save_srt(document: Document, path: str) -> None:
 
     # Sort by start time for stable output.
     segments.sort(key=lambda t: t[0])
+
+    # SRT has no header: the licence/provenance statements become a first cue.
+    notice = provenance.notice_lines(document.meta)
+    if notice:
+        first = segments[0][0] if segments else 0.0
+        segments.insert(0, (0.0, max(first, 1.0), "\n".join(notice)))
 
     lines: List[str] = []
     for idx, (start, end, txt) in enumerate(segments, start=1):

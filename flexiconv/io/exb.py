@@ -33,6 +33,7 @@ from typing import Dict, List, Optional, Tuple
 from lxml import etree
 
 from ..core.model import Document
+from . import provenance, spoken
 from .teitok_xml import _ensure_tei_header
 
 
@@ -75,6 +76,10 @@ def _convert_event_text(text: str) -> str:
     # Unintelligible segments.
     text = text.replace("xxx", '<gap reason="unintelligible"/>')
     text = text.replace("yyyy", '<gap extend="2+" reason="unintelligible"/>')
+
+    # Fillers/incidents ((uh)) and timed pauses (0.54), as written by save_exb.
+    text = re.sub(r"\(\(([^()]+)\)\)", r"<vocal><desc>\1</desc></vocal>", text)
+    text = re.sub(r"\((\d+(?:\.\d+)?)\)", r'<pause dur="\1"/>', text)
 
     # Non-lexical/vocal noises.
     text = text.replace("hhh", "<vocal><desc>hhh</desc></vocal>")
@@ -266,6 +271,7 @@ def load_exb(path: str, *, doc_id: Optional[str] = None) -> Document:
     """
     root = _load_exb_root(path)
     base = os.path.basename(path)
+    doc_meta: Dict[str, object] = {}
 
     # Speaker abbreviations: EXMARaLDA @speaker → TEITOK who code.
     speaker_abbr: Dict[str, str] = {}
@@ -292,6 +298,12 @@ def load_exb(path: str, *, doc_id: Optional[str] = None) -> Document:
     tei = etree.Element("TEI")
     meta_root = root.find(".//meta-information")
     _ensure_header_for_exb(tei, source_filename=base, meta_root=meta_root)
+
+    if meta_root is not None:
+        comment = meta_root.find("comment")
+        if comment is not None and provenance.restore(tei, doc_meta, (comment.text or "").splitlines()):
+            for note in tei.findall("teiHeader/fileDesc/notesStmt/note[@n='comment']"):
+                note.getparent().remove(note)
 
     text_el = etree.SubElement(tei, "text", id=os.path.splitext(base)[0])
 
@@ -355,136 +367,72 @@ def load_exb(path: str, *, doc_id: Optional[str] = None) -> Document:
     if doc_id is None:
         doc_id = path
     doc = Document(id=doc_id)
+    doc.meta.update(doc_meta)
     doc.meta["source_filename"] = base
     doc.meta["_teitok_tei_root"] = tei
     return doc
 
 
-def _tei_to_exb(tei_root: etree._Element, source_filename: Optional[str] = None) -> etree._Element:
+_EXB_DELETED = {"repetition": "{} [/]", "reformulation": "{} [//]", "truncated": "&{}"}
+
+
+def _tei_to_exb(tei_root: etree._Element, source_filename: Optional[str] = None, meta: Optional[dict] = None) -> etree._Element:
     """
-    Convert a TEITOK-style TEI tree with <u start/end who> back into a minimal
-    EXMARaLDA basic transcription (.exb).
+    Convert a TEITOK-style TEI tree with <u start/end who> into an EXMARaLDA basic transcription.
 
-    This is intended to be symmetric with load_exb for the common case:
-    - <u start="…" end="…" who="CODE">…</u> → <event start="Ti" end="Tj">…</event>
-    - one <tier> per distinct speaker code
-    - a single common timeline with one <tli> per distinct time value
+    - one <tier> per speaker (@who) with one <event> per <u>; common timeline of the distinct times
+    - event text follows the conventions load_exb reads: ``(0.54)`` pauses, ``((uh))`` fillers,
+      ``word [/]`` repetitions, ``&word`` truncations
+    - licence/provenance statements of ``meta`` go into meta-information/comment
     """
-    # Collect utterances.
-    text_el = tei_root.find(".//text")
-    if text_el is None:
-        raise ValueError("TEI document has no <text> element; cannot export to EXB")
-    us = list(text_el.findall("u") or [])
-    if not us:
-        raise ValueError("TEI document has no <u> utterances; cannot export to EXB")
+    us = spoken.timed_utterances(tei_root)
+    who_codes = spoken.speakers(us)
+    speaker_id_by_code = {code: f"SPK{idx}" for idx, code in enumerate(who_codes)}
 
-    # Speaker codes from @who; default to "SPK" when absent.
-    who_codes: List[str] = []
-    for u in us:
-        who = u.get("who") or "SPK"
-        if who not in who_codes:
-            who_codes.append(who)
-    if not who_codes:
-        who_codes = ["SPK"]
+    def tstr(value: float) -> str:
+        return f"{value:.3f}".rstrip("0").rstrip(".") if value else "0"
 
-    # Map speaker codes to EXB speaker ids (SPK0, SPK1, ...).
-    speaker_id_by_code: Dict[str, str] = {}
-    for idx, code in enumerate(who_codes):
-        speaker_id_by_code[code] = f"SPK{idx}"
+    times = sorted({tstr(t) for u in us for t in (u.start, u.end)}, key=float)
+    tli_by_time = {t: f"T{idx}" for idx, t in enumerate(times)}
 
-    # Time-line: distinct start/end times (as strings), sorted numerically.
-    time_values: Dict[str, float] = {}
-    for u in us:
-        for attr in ("start", "end"):
-            val = u.get(attr)
-            if not val:
-                continue
-            if val not in time_values:
-                try:
-                    time_values[val] = float(val)
-                except ValueError:
-                    # Fallback: order by insertion if not numeric.
-                    time_values[val] = float(len(time_values))
-    if not time_values:
-        raise ValueError("TEI utterances lack @start/@end times; cannot export to EXB")
-
-    # Sort by numeric value and assign T0, T1, ...
-    sorted_times = sorted(time_values.items(), key=lambda kv: kv[1])
-    tli_by_time: Dict[str, str] = {}
-    for idx, (t_str, _) in enumerate(sorted_times):
-        tli_by_time[t_str] = f"T{idx}"
-
-    # Build EXMARaLDA basic-transcription skeleton.
     bt = etree.Element("basic-transcription")
     head = etree.SubElement(bt, "head")
     meta_info = etree.SubElement(head, "meta-information")
-    # Transcription name: reuse source filename when available.
+    etree.SubElement(meta_info, "project-name")
     trans_name = etree.SubElement(meta_info, "transcription-name")
     if source_filename:
         trans_name.text = source_filename
+    url = spoken.media_url(tei_root)
+    if url:
+        etree.SubElement(meta_info, "referenced-file", url=os.path.basename(url))
+    notice = provenance.notice_lines(meta or {})
+    comment = etree.SubElement(meta_info, "comment")
+    comment.text = "\n".join(notice)
+    if not notice:
+        meta_info.remove(comment)
 
-    # Referenced file from TEI recordingStmt/media when present.
-    media_el = tei_root.find(".//media")
-    if media_el is not None:
-        url = media_el.get("url") or ""
-        if url:
-            ref = etree.SubElement(meta_info, "referenced-file")
-            ref.set("url", os.path.basename(url))
-
-    # Minimal speakertable: one speaker per @who code.
     speakertable = etree.SubElement(head, "speakertable")
     for code in who_codes:
-        spk_id = speaker_id_by_code[code]
-        spk_el = etree.SubElement(speakertable, "speaker", id=spk_id)
-        abbr_el = etree.SubElement(spk_el, "abbreviation")
-        abbr_el.text = code
+        spk_el = etree.SubElement(speakertable, "speaker", id=speaker_id_by_code[code])
+        etree.SubElement(spk_el, "abbreviation").text = code
 
-    # Body with timeline and tiers.
     body = etree.SubElement(bt, "basic-body")
     timeline = etree.SubElement(body, "common-timeline")
     for t_str, tli_id in tli_by_time.items():
         etree.SubElement(timeline, "tli", id=tli_id, time=t_str)
 
-    # Prepare tiers per speaker code.
-    tier_by_code: Dict[str, etree._Element] = {}
+    tiers = {}
     for code in who_codes:
         spk_id = speaker_id_by_code[code]
-        tier = etree.SubElement(
-            body,
-            "tier",
-            id=f"TIER_{spk_id}",
-            speaker=spk_id,
+        tiers[code] = etree.SubElement(
+            body, "tier", id=f"TIER_{spk_id}", category="v", type="t", speaker=spk_id, **{"display-name": code}
         )
-        tier_by_code[code] = tier
-
-    # Emit events from <u>.
     for u in us:
-        start = u.get("start") or ""
-        end = u.get("end") or ""
-        if not start or not end:
+        text = u.text(verbatim=True, deleted_marks=_EXB_DELETED)
+        if not text:
             continue
-        start_id = tli_by_time.get(start)
-        end_id = tli_by_time.get(end)
-        if not start_id or not end_id:
-            continue
-        who = u.get("who") or "SPK"
-        tier = tier_by_code.get(who)
-        if tier is None:
-            # Should not happen, but fallback to first tier.
-            tier = next(iter(tier_by_code.values()))
-        ev = etree.SubElement(tier, "event", start=start_id, end=end_id)
-        # Preserve u's inner XML/text as the event content.
-        # We serialize children to string; if there are none, just copy text.
-        if len(u):
-            parts: List[str] = []
-            if u.text and u.text.strip():
-                parts.append(etree.CDATA(u.text))
-            for ch in u:
-                parts.append(etree.tostring(ch, encoding="unicode"))
-            ev.text = "".join(str(p) for p in parts)
-        else:
-            ev.text = u.text or ""
-
+        ev = etree.SubElement(tiers[u.who or "SPK"], "event", start=tli_by_time[tstr(u.start)], end=tli_by_time[tstr(u.end)])
+        ev.text = text
     return bt
 
 
@@ -496,13 +444,8 @@ def save_exb(doc: Document, path: str) -> None:
     doc.meta['_teitok_tei_root'], i.e. that it ultimately originated from
     an EXB/TEITOK/SRT-style time-aligned TEI file.
     """
-    tei_root = doc.meta.get("_teitok_tei_root")
-    if tei_root is None or not isinstance(tei_root, etree._Element):
-        raise ValueError(
-            "Document has no TEI tree in doc.meta['_teitok_tei_root']; cannot save as EXB"
-        )
     source_filename = doc.meta.get("source_filename")
-    exb_root = _tei_to_exb(tei_root, source_filename=source_filename)
+    exb_root = _tei_to_exb(spoken.tei_of(doc), source_filename=source_filename, meta=doc.meta)
     tree = etree.ElementTree(exb_root)
     tree.write(path, encoding="utf-8", xml_declaration=True, pretty_print=True)
 

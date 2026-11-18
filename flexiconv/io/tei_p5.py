@@ -6,6 +6,7 @@ import os
 from lxml import etree
 
 from ..core.model import Anchor, AnchorType, Document, Node
+from . import provenance, spoken, tei_spoken
 
 
 NS_TEI = {"tei": "http://www.tei-c.org/ns/1.0"}
@@ -30,12 +31,13 @@ def load_tei_p5(path: str, *, doc_id: Optional[str] = None) -> Document:
     doc.meta["source_filename"] = os.path.basename(path)
     # Keep the original TEI tree so TEITOK/HTML writers can reuse it verbatim when appropriate.
     doc.meta["_teitok_tei_root"] = root
+    provenance.read_statements(root, doc.meta)
 
     tokens_layer = doc.get_or_create_layer("tokens")
     sentences_layer = doc.get_or_create_layer("sentences")
 
     token_xpath = ".//tei:text//tei:w | .//tei:text//tei:tok"
-    token_elems = root.findall(token_xpath, namespaces=NS_TEI)
+    token_elems = root.xpath(token_xpath, namespaces=NS_TEI)
     token_index_by_xmlid: dict[str, int] = {}
     for idx, t in enumerate(token_elems, start=1):
         xmlid = t.get("id") or t.get("{http://www.w3.org/XML/1998/namespace}id") or f"t{idx}"
@@ -54,7 +56,7 @@ def load_tei_p5(path: str, *, doc_id: Optional[str] = None) -> Document:
     sent_elems = root.findall(".//tei:text//tei:s", namespaces=NS_TEI)
     for s_idx, s in enumerate(sent_elems, start=1):
         sid = s.get("id") or s.get("{http://www.w3.org/XML/1998/namespace}id") or f"s{s_idx}"
-        toks_in_s = s.findall(".//tei:w | .//tei:tok", namespaces=NS_TEI)
+        toks_in_s = s.xpath(".//tei:w | .//tei:tok", namespaces=NS_TEI)
         if not toks_in_s:
             continue
         indices = []
@@ -95,8 +97,17 @@ def save_tei_p5(document: Document, path: str) -> None:
     """Very simple TEI P5 exporter (tokens and sentences only)."""
     NSMAP = {None: "http://www.tei-c.org/ns/1.0"}
     tei = etree.Element("TEI", nsmap=NSMAP)
+    tei_tree = document.meta.get("_teitok_tei_root")
+    spoken_tree = tei_tree if isinstance(tei_tree, etree._Element) and spoken.utterances(tei_tree) else None
+    hdr = tei_spoken.header(document.meta, spoken_tree)
+    if hdr is not None:
+        tei.append(hdr)
     text_el = etree.SubElement(tei, "text")
     body_el = etree.SubElement(text_el, "body")
+    if spoken_tree is not None:
+        tei_spoken.write_utterances(body_el, spoken_tree)
+        etree.ElementTree(tei).write(path, encoding="utf-8", xml_declaration=True, pretty_print=True)
+        return
 
     tokens_layer = document.layers.get("tokens")
     sentences_layer = document.layers.get("sentences")

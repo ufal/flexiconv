@@ -86,6 +86,8 @@ _FMT_DEFAULT_EXT = {
     "srt": ".srt",
     "doreco": ".eaf",
     "exb": ".exb",
+    "eaf": ".eaf",
+    "textgrid": ".TextGrid",
     "raw": ".raw",
 }
 
@@ -545,6 +547,26 @@ def _register_builtin_formats() -> None:
             description="DoReCo-style ELAN EAF from TEITOK DoReCo TEI (<u>/<tok>/<m>).",
             data_type="oral/transcription",
             supported_layers=(),
+        )
+    )
+    registry.register_output(
+        OutputFormat(
+            name="eaf",
+            aliases=("elan",),
+            saver=_lazy_saver("flexiconv.io.eaf", "save_eaf"),
+            description="ELAN EAF from spoken TEITOK TEI: a tier per speaker (plus a word tier), licence kept as LICENSE/PROPERTY.",
+            data_type="oral/transcription",
+            supported_layers=("utterances",),
+        )
+    )
+    registry.register_output(
+        OutputFormat(
+            name="textgrid",
+            aliases=("praat",),
+            saver=_lazy_saver("flexiconv.io.textgrid", "save_textgrid"),
+            description="Praat TextGrid from spoken TEITOK TEI: a tier per speaker (plus a word tier) and a 'notice' tier for the licence.",
+            data_type="oral/transcription",
+            supported_layers=("utterances",),
         )
     )
     registry.register_output(

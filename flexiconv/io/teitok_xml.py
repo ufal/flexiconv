@@ -25,6 +25,7 @@ SPACE_AFTER_FEATURE = "space_after"
 BREAK_AFTER_FEATURE = "break_after"
 
 from ..core.model import Anchor, AnchorType, Document, Node, Span
+from . import provenance
 
 
 NS_TEI = {"tei": "http://www.tei-c.org/ns/1.0"}
@@ -364,6 +365,8 @@ def load_teitok(path: str, *, doc_id: Optional[str] = None) -> Document:
         }
         if conllu_notes:
             doc.meta["_conllu_file_attrs"] = conllu_notes
+
+    provenance.read_statements(root, doc.meta)
 
     tokens_layer = doc.get_or_create_layer("tokens")
     sentences_layer = doc.get_or_create_layer("sentences")

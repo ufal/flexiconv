@@ -173,6 +173,8 @@ _EXT_TO_OUTPUT = {
     ".conllu": "conllu",
     ".srt": "srt",
     ".exb": "exb",
+    ".eaf": "eaf",
+    ".textgrid": "textgrid",
 }
 
 

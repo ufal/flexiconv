@@ -28,7 +28,12 @@ from typing import Dict, Optional
 from lxml import etree
 
 from ..core.model import Anchor, AnchorType, Document, MediaResource, Node, Timeline
+from . import provenance, spoken
 from .teitok_xml import _ensure_tei_header
+
+
+WORDS_TYPE = "words"
+UTTERANCE_TYPE = "utterance"
 
 
 def _load_eaf_tree(path: str) -> etree._Element:
@@ -37,7 +42,7 @@ def _load_eaf_tree(path: str) -> etree._Element:
     return tree.getroot()
 
 
-def _eaf_to_tei_tree(path: str, *, style: str = "generic") -> etree._Element:
+def _eaf_to_tei_tree(path: str, *, style: str = "generic", meta: Optional[dict] = None) -> etree._Element:
     root = _load_eaf_tree(path)
     base = os.path.basename(path)
 
@@ -64,6 +69,14 @@ def _eaf_to_tei_tree(path: str, *, style: str = "generic") -> etree._Element:
         mime = media_node.get("MIME_TYPE")
         if mime:
             media_el.set("mimeType", mime)
+
+    # Licence/provenance statements: <LICENSE> elements and the PROPERTYs written by save_eaf.
+    notice = [f"Licence: {(el.text or '').strip()}" for el in root.xpath(".//*[local-name()='LICENSE']")]
+    notice += [
+        f"{el.get('NAME')}: {(el.text or '').strip()}"
+        for el in root.xpath(".//*[local-name()='HEADER']/*[local-name()='PROPERTY']")
+    ]
+    provenance.restore(tei, meta if meta is not None else {}, notice)
 
     # Timeline: TIME_SLOT_ID -> TIME_VALUE (ms), and reverse mapping.
     time_slots: Dict[str, float] = {}
@@ -99,6 +112,8 @@ def _eaf_to_tei_tree(path: str, *, style: str = "generic") -> etree._Element:
         who_attr = tier.get("PARTICIPANT") or ""
         tier_id = tier_id_raw
         who = who_attr
+        if style == "generic" and tier.get("LINGUISTIC_TYPE_REF") == WORDS_TYPE:
+            continue  # word tier written by save_eaf; the utterance tier carries the text
 
         if style == "doreco":
             # Split TIER_ID on '@' to recover (tier_id, who) for dependent tiers
@@ -223,11 +238,13 @@ def load_eaf(path: str, *, doc_id: Optional[str] = None, style: str = "generic")
       can write it verbatim.
     - Populates media/timelines/utterances so future ELAN export is possible.
     """
-    tei_root = _eaf_to_tei_tree(path, style=style)
+    restored: dict = {}
+    tei_root = _eaf_to_tei_tree(path, style=style, meta=restored)
 
     if doc_id is None:
         doc_id = path
     doc = Document(id=doc_id)
+    doc.meta.update(restored)
     doc.meta["source_filename"] = os.path.basename(path)
     doc.meta["_teitok_tei_root"] = tei_root
 
@@ -260,7 +277,7 @@ def load_eaf(path: str, *, doc_id: Optional[str] = None, style: str = "generic")
     utter_layer = doc.get_or_create_layer("utterances")
     text_el = tei_root.find(".//text")
     if text_el is not None:
-        for u in text_el.findall("u") or []:
+        for u in text_el.iter("u"):
             start_str = u.get("start") or "0"
             end_str = u.get("end") or "0"
             try:
@@ -297,3 +314,93 @@ def load_eaf(path: str, *, doc_id: Optional[str] = None, style: str = "generic")
 
     return doc
 
+
+
+def _word_annotations(u: spoken.Utterance) -> list[tuple[float, float, str]]:
+    """Timed words, pauses and fillers of an utterance; untimed punctuation joins the word before it."""
+    out: list[tuple[float, float, str]] = []
+    for it in u.items:
+        if it.kind == "word" and it.start is None and out and not any(ch.isalnum() for ch in it.text):
+            start, end, text = out[-1]
+            out[-1] = (start, end, text + it.text)
+        elif it.start is not None and it.end is not None:
+            text = it.text if it.kind == "word" else (f"({it.text})" if it.kind == "pause" else f"(({it.text}))")
+            out.append((it.start, it.end, text))
+    return out
+
+
+def add_statements(eaf: etree._Element, meta: dict) -> None:
+    """Licence lines as <LICENSE> before <HEADER>, provenance and notes as HEADER <PROPERTY> elements."""
+    header = eaf.find("HEADER")
+    for line in provenance.parse_notice_lines(provenance.notice_lines(meta)).get("licence", []):
+        header.addprevious(etree.Element("LICENSE", LICENSE_URL=""))
+        header.getprevious().text = line
+    for line in provenance.notice_lines(meta):
+        key, _, value = line.partition(": ")
+        if key != "Licence":
+            etree.SubElement(header, "PROPERTY", NAME=key).text = value
+
+
+def save_eaf(doc: Document, path: str) -> None:
+    """Write a spoken TEITOK document as an ELAN EAF file.
+
+    One utterance tier per speaker (TIER_ID and PARTICIPANT = @who) and, when the words carry
+    times, a word tier per speaker ('<who>@words', with pauses and fillers as their own
+    annotations).  Licence statements become <LICENSE> elements; provenance and notes become
+    HEADER properties (ELAN keeps both).
+    """
+    tei_root = spoken.tei_of(doc)
+    us = spoken.timed_utterances(tei_root)
+    who_codes = spoken.speakers(us)
+
+    eaf = etree.Element("ANNOTATION_DOCUMENT", AUTHOR="flexiconv", DATE=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), FORMAT="3.0", VERSION="3.0")
+    eaf.set("{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation", "http://www.mpi.nl/tools/elan/EAFv3.0.xsd")
+    header = etree.SubElement(eaf, "HEADER", MEDIA_FILE="", TIME_UNITS="milliseconds")
+    url = spoken.media_url(tei_root)
+    if url:
+        etree.SubElement(header, "MEDIA_DESCRIPTOR", MEDIA_URL=url, RELATIVE_MEDIA_URL="./" + url.lstrip("./"),
+                         MIME_TYPE="audio/x-wav" if url.lower().endswith(".wav") else "audio/*")
+    add_statements(eaf, doc.meta)
+
+    time_order = etree.SubElement(eaf, "TIME_ORDER")
+    slots: dict[int, str] = {}
+
+    def slot(seconds: float) -> str:
+        ms = int(round(seconds * 1000))
+        if ms not in slots:
+            slots[ms] = f"ts{len(slots) + 1}"
+            etree.SubElement(time_order, "TIME_SLOT", TIME_SLOT_ID=slots[ms], TIME_VALUE=str(ms))
+        return slots[ms]
+
+    counter = 0
+
+    def annotate(tier: etree._Element, start: float, end: float, text: str) -> None:
+        nonlocal counter
+        counter += 1
+        ann = etree.SubElement(etree.SubElement(tier, "ANNOTATION"), "ALIGNABLE_ANNOTATION",
+                               ANNOTATION_ID=f"a{counter}", TIME_SLOT_REF1=slot(start), TIME_SLOT_REF2=slot(end))
+        etree.SubElement(ann, "ANNOTATION_VALUE").text = text
+
+    tiers: list[etree._Element] = []
+    for code in who_codes:
+        mine = [u for u in us if (u.who or "SPK") == code]
+        utt_tier = etree.Element("TIER", LINGUISTIC_TYPE_REF=UTTERANCE_TYPE, PARTICIPANT=code, TIER_ID=code)
+        for u in mine:
+            annotate(utt_tier, u.start, u.end, u.text(verbatim=True))
+        tiers.append(utt_tier)
+        words = [w for u in mine for w in _word_annotations(u)]
+        if any(w[2] for w in words if w[0] != w[1]):
+            word_tier = etree.Element("TIER", LINGUISTIC_TYPE_REF=WORDS_TYPE, PARTICIPANT=code, TIER_ID=f"{code}@words")
+            last_end = 0.0
+            for start, end, text in words:
+                start = max(start, last_end)
+                if end <= start:
+                    continue
+                annotate(word_tier, start, end, text)
+                last_end = end
+            tiers.append(word_tier)
+    for tier in tiers:
+        eaf.append(tier)
+    for ltype in (UTTERANCE_TYPE, WORDS_TYPE):
+        etree.SubElement(eaf, "LINGUISTIC_TYPE", LINGUISTIC_TYPE_ID=ltype, TIME_ALIGNABLE="true", GRAPHIC_REFERENCES="false")
+    etree.ElementTree(eaf).write(path, encoding="utf-8", xml_declaration=True, pretty_print=True)

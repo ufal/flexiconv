@@ -652,7 +652,15 @@ def save_doreco(doc: Document, path: str) -> None:
     tei_root = doc.meta.get("_teitok_tei_root")
     if tei_root is None or not isinstance(tei_root, etree._Element):
         raise ValueError("Document has no DoReCo TEI tree in doc.meta['_teitok_tei_root']; cannot save as doreco EAF")
+    if not tei_root.xpath(".//text/u//tok[@wd]"):
+        raise ValueError(
+            "This TEI has no DoReCo words (<tok wd=...> in <u>); DoReCo EAF needs a DoReCo corpus file. "
+            "Use '-t eaf' to write ELAN tiers from any spoken transcription."
+        )
     eaf_root = _tei_to_doreco_eaf(tei_root)
+    from .eaf import add_statements
+
+    add_statements(eaf_root, doc.meta)
     tree = etree.ElementTree(eaf_root)
     tree.write(path, encoding="utf-8", xml_declaration=True, pretty_print=True)
 
