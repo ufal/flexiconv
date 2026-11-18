@@ -140,6 +140,7 @@ def _build_tei_from_tmx(path: str, *, mode: str = "join", tu_element: str = "ab"
             prev_div.tail = (prev_div.tail or "") + "\n  "
         div = etree.SubElement(text_el, "div")
         div.set("lang", lang)
+        div.set(tuid_attr, stem)   # the same on every language's <div>: the versions of one text (the work)
         for ab in lang_parts[lang]:
             # Add a newline before each alignment block for readability.
             if len(div) == 0:
@@ -246,6 +247,7 @@ def split_tmx_to_teitok_files(
 
         text_el = etree.SubElement(tei, "text")
         text_el.set("lang", lang)
+        text_el.set(tuid_attr, stem)   # the same in every language's file: the versions of one text (the work)
 
         for ab in abs_:
             if len(text_el) == 0:
