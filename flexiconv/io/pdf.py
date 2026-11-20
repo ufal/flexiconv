@@ -15,7 +15,7 @@ import re
 
 from lxml import etree
 
-from ..core.model import Document, Anchor, AnchorType, Node
+from ..core.model import Document, Anchor, AnchorType, MediaResource, Node
 
 # Lines starting with a bullet-like marker (•, -, –, *, ·) and a space
 BULLET_RE = re.compile(r"^\s*([•\-–\*\u00B7])\s+")
@@ -672,5 +672,20 @@ def load_pdf(
                 )
                 structure.nodes[node.id] = node
 
+    register_pdf_pages(doc, path, len(tei_root.findall(".//div[@type='page']")))
     return doc
 
+
+def register_pdf_pages(doc: Document, path: str, page_count: int) -> None:
+    """Record each page as media of the pivot: a page image rendered from the PDF on demand
+    (flexiconv extract; fetcher ``pdf-page``)."""
+    abspath = os.path.abspath(path)
+    for page in range(1, page_count + 1):
+        media_id = f"pdf-page-{page}"
+        doc.media[media_id] = MediaResource(
+            id=media_id,
+            uri=abspath,
+            mime_type="application/pdf",
+            attrs={"source": "pdf-page", "page": page, "ordinal": page},
+            kind="page",
+        )

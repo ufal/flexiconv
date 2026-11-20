@@ -73,6 +73,64 @@ class ConvertResult:
     stderr_snippet: Optional[str] = None
 
 
+def loader_kwargs_for(in_fmt_name: str, opts: dict) -> dict:
+    """Keyword arguments for the reader of ``in_fmt_name`` from convert-style options."""
+    loader_kwargs: dict = {}
+    if in_fmt_name == "txt":
+        loader_kwargs["linebreaks"] = opts.get("linebreaks", "paragraph")
+    if in_fmt_name == "hocr":
+        loader_kwargs["split_punct"] = not opts.get("hocr_no_split_punct", False)
+        loader_kwargs["hyphen_truncation"] = opts.get("hocr_hyphen_truncation", False)
+    if in_fmt_name == "eaf":
+        loader_kwargs["style"] = opts.get("eaf_style", "generic")
+    if in_fmt_name == "vert":
+        loader_kwargs["spacing_mode"] = opts.get("spacing_mode", "guess")
+        loader_kwargs["split_on_doc"] = not opts.get("vert_no_doc_split", True)
+    if in_fmt_name in ("pdf", "xpdf"):
+        loader_kwargs["options"] = opts
+    if in_fmt_name == "alto" and opts.get("option"):
+        loader_kwargs["option"] = opts["option"]
+    if opts.get("option") and in_fmt_name == "opus":
+        for part in (opts["option"] or "").split(";"):
+            key, _, val = part.partition("=")
+            key, val = key.strip().lower(), val.strip()
+            if key == "lang" and val:
+                loader_kwargs["lang"] = val
+            elif key == "spacing" and val:
+                loader_kwargs["spacing_mode"] = val
+            elif key == "combining" and val:
+                loader_kwargs["combining"] = val
+    if opts.get("option") and in_fmt_name == "vert":
+        for part in (opts["option"] or "").split(";"):
+            part = part.strip()
+            if not part or "=" not in part:
+                continue
+            key, val = part.split("=", 1)
+            key, val = key.strip().lower(), val.strip()
+            if key == "registry" and val:
+                loader_kwargs["registry"] = val
+            elif key in ("cols", "columns") and val:
+                loader_kwargs["columns"] = [c.strip() for c in val.split(",") if c.strip()]
+    return loader_kwargs
+
+
+def load_document(input_path: str, from_format: Optional[str] = None, options: Optional[dict] = None):
+    """Read ``input_path`` into a pivot Document the way convert does (format detection, options)."""
+    _ensure_formats()
+    opts = options or {}
+    in_fmt_name = from_format or path_to_input_format(input_path)
+    if not in_fmt_name:
+        raise ValueError(f"Could not detect the input format of {input_path}; give it with -f.")
+    in_fmt = registry.get_input(in_fmt_name)
+    if in_fmt is None:
+        raise ValueError(f"Unknown input format: {in_fmt_name}")
+    kwargs = loader_kwargs_for(in_fmt.name, opts)
+    try:
+        return in_fmt.loader(path=input_path, **kwargs)
+    except TypeError:
+        return in_fmt.loader(input_path, **kwargs)
+
+
 def run_convert(
     input_path: str,
     output_path: Optional[str] = None,
@@ -147,42 +205,7 @@ def run_convert(
     if cancel_check and cancel_check():
         raise CancelError("Conversion cancelled")
 
-    loader_kwargs = {}
-    if in_fmt_name == "txt":
-        loader_kwargs["linebreaks"] = opts.get("linebreaks", "paragraph")
-    if in_fmt_name == "hocr":
-        loader_kwargs["split_punct"] = not opts.get("hocr_no_split_punct", False)
-        loader_kwargs["hyphen_truncation"] = opts.get("hocr_hyphen_truncation", False)
-    if in_fmt_name == "eaf":
-        loader_kwargs["style"] = opts.get("eaf_style", "generic")
-    if in_fmt_name == "vert":
-        loader_kwargs["spacing_mode"] = opts.get("spacing_mode", "guess")
-        loader_kwargs["split_on_doc"] = not opts.get("vert_no_doc_split", True)
-    if in_fmt_name in ("pdf", "xpdf"):
-        loader_kwargs["options"] = opts
-    if in_fmt_name == "alto" and opts.get("option"):
-        loader_kwargs["option"] = opts["option"]
-    if opts.get("option") and in_fmt_name == "opus":
-        for part in (opts["option"] or "").split(";"):
-            key, _, val = part.partition("=")
-            key, val = key.strip().lower(), val.strip()
-            if key == "lang" and val:
-                loader_kwargs["lang"] = val
-            elif key == "spacing" and val:
-                loader_kwargs["spacing_mode"] = val
-            elif key == "combining" and val:
-                loader_kwargs["combining"] = val
-    if opts.get("option") and in_fmt_name == "vert":
-        for part in (opts["option"] or "").split(";"):
-            part = part.strip()
-            if not part or "=" not in part:
-                continue
-            key, val = part.split("=", 1)
-            key, val = key.strip().lower(), val.strip()
-            if key == "registry" and val:
-                loader_kwargs["registry"] = val
-            elif key in ("cols", "columns") and val:
-                loader_kwargs["columns"] = [c.strip() for c in val.split(",") if c.strip()]
+    loader_kwargs = loader_kwargs_for(in_fmt_name, opts)
 
     try:
         try:

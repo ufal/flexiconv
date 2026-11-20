@@ -75,11 +75,21 @@ class Layer:
 
 @dataclass
 class MediaResource:
+    """Media a document carries or refers to (page image, figure, audio, video).
+
+    ``uri`` is the reference as found in the source (relative path, file:// or
+    http(s) URL, data: URI). ``kind`` is one of page/figure/audio/video/other.
+    ``attrs`` may hold ``source`` (how to obtain it when the URI alone does not
+    say, e.g. ``pdf-page``), ``page``, ``n`` and ``ordinal``; see
+    flexiconv.media for the consumers.
+    """
+
     id: str
     uri: str
     mime_type: str = ""
     duration: Optional[float] = None
     attrs: Dict[str, Any] = field(default_factory=dict)
+    kind: str = ""
 
 
 @dataclass

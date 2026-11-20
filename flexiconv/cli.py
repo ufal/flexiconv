@@ -1944,6 +1944,30 @@ def _cmd_duplicates(argv: list[str]) -> int:
     return 0 if not groups else 1
 
 
+def _cmd_dates(argv: list[str]) -> int:
+    from .dates.cli import main as dates_main
+
+    return dates_main(argv)
+
+
+def _cmd_extract(argv: list[str]) -> int:
+    from .media.cli import main as extract_main
+
+    return extract_main(argv)
+
+
+# Subcommands: flexiconv info|install|update|convert|duplicates|dates|extract ...
+_SUBCOMMANDS = {
+    "info": _cmd_info,
+    "install": _cmd_install,
+    "update": _cmd_update,
+    "convert": _cmd_convert,
+    "duplicates": _cmd_duplicates,
+    "dates": _cmd_dates,
+    "extract": _cmd_extract,
+}
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     _register_builtin_formats()
 
@@ -1957,7 +1981,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # Global --list-formats shortcut, mirroring flexipipe-style UX
     if "--list-formats" in argv and not any(
-        cmd in argv for cmd in ("info", "install", "update", "convert", "duplicates")
+        cmd in argv for cmd in _SUBCOMMANDS
     ):
         info_argv = ["formats"]
         if "--json" in argv:
@@ -1972,7 +1996,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if api_mode:
         # Currently only support conversion operations in API mode.
-        if argv and argv[0] in ("info", "install", "update", "duplicates", "dates"):
+        if argv and argv[0] in _SUBCOMMANDS and argv[0] != "convert":
             payload: Dict[str, Any] = {
                 "status": "error",
                 "task": "convert",
@@ -2033,23 +2057,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps(api_result))
         return exit_code
 
-    # Subcommands: flexiconv info|install|update|convert|duplicates|dates ...
-    if argv:
-        cmd = argv[0]
-        rest = argv[1:]
-        if cmd == "info":
-            return _cmd_info(rest)
-        if cmd == "install":
-            return _cmd_install(rest)
-        if cmd == "update":
-            return _cmd_update(rest)
-        if cmd == "convert":
-            return _cmd_convert(rest)
-        if cmd == "duplicates":
-            return _cmd_duplicates(rest)
-        if cmd == "dates":
-            from .dates.cli import main as dates_main
-            return dates_main(rest)
+    if argv and argv[0] in _SUBCOMMANDS:
+        return _SUBCOMMANDS[argv[0]](argv[1:])
 
     # Default: convert INPUT [OUTPUT]
     return _run_convert(_make_convert_parser("flexiconv"), argv)

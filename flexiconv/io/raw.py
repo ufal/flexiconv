@@ -69,7 +69,7 @@ def save_raw(document: Document, path: str) -> None:
         if document.media:
             f.write("Media:\n")
             for mid, m in sorted(document.media.items()):
-                f.write(f"  {mid}: uri={m.uri!r}, mime={m.mime_type!r}, duration={m.duration!r}\n")
+                f.write(f"  {mid}: uri={m.uri!r}, kind={m.kind!r}, mime={m.mime_type!r}, duration={m.duration!r}\n")
                 if m.attrs:
                     for k, v in sorted(m.attrs.items()):
                         f.write(f"    {k}: {v!r}\n")
