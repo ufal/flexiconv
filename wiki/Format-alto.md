@@ -37,7 +37,7 @@ Flexiconv maps Page → surface, TextBlock/TextLine → zones, String → `<tok>
 - **Reading (`alto` input)**:
   - ALTO coordinates (HPOS/VPOS/WIDTH/HEIGHT) → `bbox` (xmin ymin xmax ymax). Structure → `<pb>`, `<surface>`, zones, `<tok>`. Image filename from ALTO → facsimile when available.
   - Punctuation can be split from words unless disabled.
-  - The page's own size goes on `<pb>` and `<surface>` as `bbox="0 0 W H"`, in pixels: it is what relates the boxes on the page to its image.
+  - The page image's size goes on `<pb>` as `imgsize="W H"` and on `<surface>` as `bbox="0 0 W H"`, in pixels: it is what relates the boxes on the page to its image. (`pb/@bbox` is not the image size: it says which part of the image the page covers, for two pages on one image, and is left out for a whole image. Older output had `<pb bbox="0 0 W H">`; readers still take that as the size.)
 
 ## Coordinates: pixels or relative
 

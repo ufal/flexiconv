@@ -28,6 +28,7 @@ from typing import Any, Optional
 from lxml import etree
 
 from ..core.model import Document
+from .ocr_coords import pb_size
 from .teitok_xml import _ensure_tei_header
 
 _BBOX_ATTRS = ("xMin", "yMin", "xMax", "yMax")
@@ -205,10 +206,7 @@ def _apply_page_contexts(text_el: etree._Element, pages: list[PageContext]) -> N
                 ctx = pages[page_idx]
                 if ctx.facs:
                     child.set("facs", ctx.facs)
-                child.set(
-                    "bbox",
-                    _format_bbox(0, 0, ctx.img_width, ctx.img_height),
-                )
+                child.set("imgsize", f"{round(ctx.img_width)} {round(ctx.img_height)}")       # the image's size (not pb/@bbox)
                 child.set("pdfpage", f"{ctx.pdf_width:g} {ctx.pdf_height:g}")
             page_idx += 1
             continue
@@ -265,6 +263,9 @@ def _image_size(path: str) -> tuple[int, int]:
 
 
 def _page_size_from_pb(pb: etree._Element) -> tuple[str, str]:
+    size = pb_size(pb)
+    if size:
+        return f"{size[0]:.6f}", f"{size[1]:.6f}"
     bbox = (pb.get("bbox") or "").split()
     if len(bbox) == 4:
         try:
@@ -541,9 +542,9 @@ def xpdf_to_tei_tree(
         pb = etree.SubElement(text_el, "pb")
         if width and height:
             try:
-                pb.set("bbox", f"0 0 {float(width):g} {float(height):g}")
+                pb.set("imgsize", f"{float(width):g} {float(height):g}")
             except ValueError:
-                pb.set("bbox", f"0 0 {width} {height}")
+                pb.set("imgsize", f"{width} {height}")
         for block_el in page_el.xpath(".//*[local-name()='block']"):
             _emit_block(text_el, block_el)
 
@@ -672,7 +673,8 @@ def _tei_to_xpdf_doc(tei_root: etree._Element) -> etree._Element:
         tag = (node.tag or "").split("}")[-1]
         if tag == "pb":
             pdfpage = (node.get("pdfpage") or "").split()
-            pb_bbox = _parse_bbox(node.get("bbox") or "")
+            size = pb_size(node)
+            pb_bbox = [0.0, 0.0, size[0], size[1]] if size else _parse_bbox(node.get("bbox") or "")
             if len(pdfpage) == 2:
                 try:
                     pdf_w = float(pdfpage[0])

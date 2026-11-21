@@ -77,6 +77,7 @@ def _text_content(el: etree._Element) -> str:
     return "".join(el.itertext()) if el.itertext else (el.text or "")
 
 
+from .ocr_coords import imgsize_of, pb_size
 from .teitok_xml import _ensure_tei_header
 
 
@@ -276,8 +277,8 @@ def hocr_to_tei_tree(
         pb = etree.SubElement(new_text, "pb")
         bbox = _get_bbox(title)
         facs = _get_facs(title, strippath=strippath)
-        if bbox:
-            pb.set("bbox", bbox)
+        if imgsize_of(bbox):
+            pb.set("imgsize", imgsize_of(bbox))               # the page image's size (hOCR's ocr_page bbox), not pb/@bbox
         if facs:
             pb.set("facs", facs)
         _process_children(div, new_text, split_punct=split_punct, hyphen_truncation=hyphen_truncation)
@@ -380,7 +381,8 @@ def _tei_to_hocr_body(tei_root: etree._Element, *, facs_base: Optional[str] = No
         tag = (node.tag or "").split("}")[-1]
         if tag == "pb":
             page_idx += 1
-            bbox = node.get("bbox", "")
+            size = pb_size(node)                             # the page: the whole image (imgsize, or an older pb bbox from the origin)
+            bbox = f"0 0 {size[0]:g} {size[1]:g}" if size else ""
             facs = node.get("facs", "")
             if facs_base and facs:
                 facs = facs_base + os.path.basename(facs)

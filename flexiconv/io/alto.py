@@ -15,7 +15,7 @@ attribute on the corresponding zone and on <lb>/<div>.
 
 Coordinates (ocr_coords.PageCoords): absolute pixel boxes by default, or
 relative ones (bbox="pct:x,y,w,h") with --option bbox=pct. The page's own
-pixel size goes on <pb> and <surface> as bbox="0 0 W H". MeasurementUnit
+pixel size goes on <pb> as imgsize="W H" and on <surface> as bbox="0 0 W H". MeasurementUnit
 mm10/inch1200 is converted to pixels with --option dpi=N; without a dpi,
 such boxes are written relative.
 """
@@ -147,7 +147,7 @@ def alto_to_tei_tree(
         if page_image:
             pb.set("facs", page_image)
         if bbox_page:
-            pb.set("bbox", bbox_page)
+            pb.set("imgsize", coords.page_imgsize())          # the image's size, not pb/@bbox (the part of the image a page covers)
 
         # Use PrintSpace when present; otherwise treat the whole Page as a single region.
         print_space_nodes = page.xpath("./*[local-name()='PrintSpace']")

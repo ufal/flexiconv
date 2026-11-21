@@ -108,6 +108,14 @@ class PageCoords:
             return ""
         return f"0 0 {int(self.page_w * self.factor)} {int(self.page_h * self.factor)}"
 
+    def page_imgsize(self) -> str:
+        """The size of the page image the boxes refer to, in pixels ("W H": the value of ``<pb imgsize>``); "" when it is not known.
+
+        Not ``pb/@bbox``: that says which part of the image a page covers (two pages on one image) and is left out for a whole image.
+        """
+        box = self.page_bbox()
+        return box.split(" ", 2)[2] if box else ""
+
     def points(self, raw: Optional[str]) -> Optional[str]:
         """A point list (e.g. a baseline "x1,y1 x2,y2") in pixels; None when it cannot be."""
         if not raw:
@@ -129,3 +137,36 @@ def parse_reader_option(option: Optional[str]) -> dict:
         if key:
             out[key] = val.strip() if sep else ""
     return out
+
+
+def imgsize_of(bbox: str) -> str:
+    """``imgsize`` ("W H") from a bbox that spans a whole page ("x1 y1 x2 y2", as hOCR and PDF give the page); "" when it is not one."""
+    p = (bbox or "").split()
+    if len(p) != 4:
+        return ""
+    try:
+        w, h = float(p[2]) - float(p[0]), float(p[3]) - float(p[1])
+    except ValueError:
+        return ""
+    return f"{w:g} {h:g}"
+
+
+def pb_size(pb) -> Optional[tuple]:
+    """The size (W, H) of the image the boxes of a ``<pb>`` refer to: ``imgsize="W H"``; else (older files) a bbox that starts at the
+    origin, ``bbox="0 0 W H"``; None when it has neither. A bbox on a ``<pb>`` is otherwise the part of the image the page covers,
+    not a size."""
+    s = (pb.get("imgsize") or "").split()
+    if len(s) == 2:
+        try:
+            return float(s[0]), float(s[1])
+        except ValueError:
+            pass
+    p = (pb.get("bbox") or "").split()
+    if len(p) == 4:
+        try:
+            x1, y1, x2, y2 = (float(v) for v in p)
+        except ValueError:
+            return None
+        if x1 == 0 and y1 == 0:
+            return x2, y2
+    return None
