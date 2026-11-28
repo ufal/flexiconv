@@ -34,6 +34,7 @@ Or without tags, one token per line with blank lines as sentence boundaries; col
   - Token lines (tab/space-separated) → `<tok>`; first column = form, remaining columns → token attributes (lemma, pos, etc.). Column names from registry or `--option cols=...`.
   - `<doc>`/`<text>` start/end → new `<div>` (or separate files with `--option split`). `<s>`/`</s>` or blank lines → sentence boundaries.
   - Spacing is reconstructed heuristically (`--spacing-mode guess` or `none`). Use `--vert-no-doc-split` to keep everything in one `<body>` without splitting on doc/text.
+  - Column names that read as region attributes are refused: a column `cw_feats` in a corpus with a structure `cw` (from the registry's `STRUCTURE` lines or a tag in the file) would be attribute `feats` of `cw` in pando and CWB-style queries. Rename such columns with `--option "rename=cw_feats:cwfeats,cw_span:cwspan"`, or convert anyway with `--option allow_ambiguous_names=1` (fragile: pando-index refuses them too unless forced with `--allow-ambiguous-names`).
 
 - **Writing (`vert` output)**:
   - Not implemented; use TEITOK or teitok-tools for TEI → VRT.

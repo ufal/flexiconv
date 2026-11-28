@@ -111,6 +111,11 @@ def loader_kwargs_for(in_fmt_name: str, opts: dict) -> dict:
                 loader_kwargs["registry"] = val
             elif key in ("cols", "columns") and val:
                 loader_kwargs["columns"] = [c.strip() for c in val.split(",") if c.strip()]
+            elif key == "rename" and val:
+                from .io.attr_names import parse_rename
+                loader_kwargs["rename"] = parse_rename(val)
+            elif key == "allow_ambiguous_names":
+                loader_kwargs["allow_ambiguous_names"] = val.lower() in ("1", "true", "yes")
     return loader_kwargs
 
 

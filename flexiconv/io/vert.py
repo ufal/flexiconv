@@ -23,11 +23,12 @@ import copy
 import os
 import re
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from lxml import etree
 
 from ..core.model import Document
+from .attr_names import check_token_attr_names
 from .teitok_xml import _ensure_tei_header, _write_teitok_xml
 
 
@@ -51,6 +52,20 @@ def _parse_registry_attributes(path: str) -> List[str]:
     except OSError:
         return []
     return attrs
+
+
+def _parse_registry_structures(path: str) -> List[str]:
+    """The STRUCTURE names of a Manatee/CWB registry file."""
+    out: List[str] = []
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                m = re.match(r"\s*STRUCTURE\s+(\S+)", line)
+                if m:
+                    out.append(m.group(1))
+    except OSError:
+        return []
+    return out
 
 
 def _guess_column_names(ncols: int) -> List[str]:
@@ -100,6 +115,8 @@ def _build_tei_from_vert(
     columns: Optional[List[str]] = None,
     spacing_mode: str = "guess",
     split_on_doc: bool = True,
+    rename: Optional[Dict[str, str]] = None,
+    allow_ambiguous_names: bool = False,
 ) -> etree._Element:
     """Build a TEITOK-style TEI tree from a VRT/vertical file."""
     base = os.path.basename(path)
@@ -115,10 +132,15 @@ def _build_tei_from_vert(
     # Column names from registry (if provided), explicit columns option, or
     # guessed from the first data line.
     registry_cols: List[str] = []
+    structures = {"text", "s"}  # what the output has; plus the registry's and the file's structures
     if registry:
         registry_cols = _parse_registry_attributes(registry)
+        structures.update(_parse_registry_structures(registry))
     if not registry_cols and columns:
         registry_cols = list(columns)
+    rename = rename or {}
+    if registry_cols:
+        registry_cols = [rename.get(c, c) for c in registry_cols]
 
     # Current document/div and sentence
     div_el: Optional[etree._Element] = None
@@ -176,6 +198,7 @@ def _build_tei_from_vert(
                     continue
                 closing, name, _attrs = m.groups()
                 name_lower = name.lower()
+                structures.add(name_lower)
 
                 if not closing:
                     # Start tag
@@ -206,7 +229,7 @@ def _build_tei_from_vert(
             if not parts:
                 continue
             if not registry_cols:
-                registry_cols = _guess_column_names(len(parts))
+                registry_cols = [rename.get(c, c) for c in _guess_column_names(len(parts))]
             # Align columns.
             cols = parts + [""] * (len(registry_cols) - len(parts))
             cols = cols[: len(registry_cols)]
@@ -245,6 +268,9 @@ def _build_tei_from_vert(
     # Flush at EOF.
     _flush_sentence()
 
+    # token attributes named like region attributes (cw_feats beside a structure cw): refused unless allowed
+    check_token_attr_names(registry_cols[1:], structures, allow=allow_ambiguous_names)
+
     return tei
 
 
@@ -255,6 +281,8 @@ def load_vert(
     columns: Optional[List[str]] = None,
     spacing_mode: str = "guess",
     split_on_doc: bool = True,
+    rename: Optional[Dict[str, str]] = None,
+    allow_ambiguous_names: bool = False,
 ) -> Document:
     """Load a VRT/vertical corpus into a pivot Document with TEITOK-style TEI in meta."""
     tei_root = _build_tei_from_vert(
@@ -263,6 +291,8 @@ def load_vert(
         columns=columns,
         spacing_mode=spacing_mode,
         split_on_doc=split_on_doc,
+        rename=rename,
+        allow_ambiguous_names=allow_ambiguous_names,
     )
     doc = Document(id=path)
     doc.meta["source_filename"] = os.path.basename(path)
@@ -277,6 +307,8 @@ def split_vert_to_teitok_files(
     registry: Optional[str] = None,
     columns: Optional[List[str]] = None,
     spacing_mode: str = "guess",
+    rename: Optional[Dict[str, str]] = None,
+    allow_ambiguous_names: bool = False,
 ) -> List[str]:
     """Split a VRT/vertical corpus into one TEITOK TEI file per <doc>/<text> block.
 
@@ -295,6 +327,8 @@ def split_vert_to_teitok_files(
         columns=columns,
         spacing_mode=spacing_mode,
         split_on_doc=True,
+        rename=rename,
+        allow_ambiguous_names=allow_ambiguous_names,
     )
 
     text_el = next((c for c in tei_root if (c.tag or "").endswith("text")), None)

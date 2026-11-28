@@ -1238,6 +1238,8 @@ def _run_convert(
         want_split = False
         registry_opt: Optional[str] = None
         columns_opt: Optional[list[str]] = None
+        rename_opt: dict = {}
+        allow_ambiguous_opt = False
         opt_raw = opt_val
         for part in opt_raw.split(";"):
             part = part.strip()
@@ -1258,6 +1260,11 @@ def _run_convert(
                 registry_opt = val
             elif key in {"cols", "columns"}:
                 columns_opt = [c.strip() for c in val.split(",") if c.strip()]
+            elif key == "rename":
+                from .io.attr_names import parse_rename
+                rename_opt = parse_rename(val)
+            elif key == "allow_ambiguous_names":
+                allow_ambiguous_opt = val.lower() in {"1", "true", "yes"}
 
         if want_split:
             if output_path is None or not os.path.isdir(output_path):
@@ -1278,6 +1285,8 @@ def _run_convert(
                 registry=registry_opt,
                 columns=columns_opt,
                 spacing_mode=spacing_mode,
+                rename=rename_opt,
+                allow_ambiguous_names=allow_ambiguous_opt,
             )
             if args.verbose:
                 sys.stderr.write(
