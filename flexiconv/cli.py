@@ -1959,13 +1959,19 @@ def _cmd_dates(argv: list[str]) -> int:
     return dates_main(argv)
 
 
+def _cmd_glosses(argv: list[str]) -> int:
+    from .glosses.cli import main as glosses_main
+
+    return glosses_main(argv)
+
+
 def _cmd_extract(argv: list[str]) -> int:
     from .media.cli import main as extract_main
 
     return extract_main(argv)
 
 
-# Subcommands: flexiconv info|install|update|convert|duplicates|dates|extract ...
+# Subcommands: flexiconv info|install|update|convert|duplicates|dates|glosses|extract ...
 _SUBCOMMANDS = {
     "info": _cmd_info,
     "install": _cmd_install,
@@ -1973,6 +1979,7 @@ _SUBCOMMANDS = {
     "convert": _cmd_convert,
     "duplicates": _cmd_duplicates,
     "dates": _cmd_dates,
+    "glosses": _cmd_glosses,
     "extract": _cmd_extract,
 }
 
