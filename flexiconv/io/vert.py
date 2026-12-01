@@ -274,6 +274,22 @@ def _build_tei_from_vert(
     return tei
 
 
+def _strict_documents(path, *, registry, columns, spacing_mode, rename, allow_ambiguous_names, split):
+    """The strict reading (vert_strict.py / vert_tei.py): TEI trees, one or one per top-level doc/text."""
+    from .vert_strict import read_registry_structures, read_vertical
+    from .vert_tei import build_documents, columns_for
+
+    cols = columns_for(path, registry, columns, rename)
+    root, rows = read_vertical(path, cols)
+    structures = {"text", "s"} | {el.tag for el in root.iter() if isinstance(el.tag, str)}
+    if registry:
+        structures.update(read_registry_structures(registry))
+    check_token_attr_names(cols[1:], structures, allow=allow_ambiguous_names)
+    base = os.path.basename(path)
+    stem, _ = os.path.splitext(base)
+    return build_documents(root, rows, cols, source_name=base, stem=stem, spacing_mode=spacing_mode, split=split)
+
+
 def load_vert(
     path: str,
     *,
@@ -283,8 +299,22 @@ def load_vert(
     split_on_doc: bool = True,
     rename: Optional[Dict[str, str]] = None,
     allow_ambiguous_names: bool = False,
+    vert_mode: str = "strict",
 ) -> Document:
-    """Load a VRT/vertical corpus into a pivot Document with TEITOK-style TEI in meta."""
+    """Load a VRT/vertical corpus into a pivot Document with TEITOK-style TEI in meta.
+
+    vert_mode "strict" (default): registry/column-driven, tab-separated rows of exactly that width, structures and
+    every column kept (vert_strict.py, vert_tei.py). "loose": the earlier reader (any whitespace, rows padded or cut,
+    only doc/text/s kept), for space-separated files without a registry."""
+    if vert_mode == "strict":
+        docs = _strict_documents(path, registry=registry, columns=columns, spacing_mode=spacing_mode, rename=rename,
+                                 allow_ambiguous_names=allow_ambiguous_names, split=False)
+        doc = Document(id=path)
+        doc.meta["source_filename"] = os.path.basename(path)
+        doc.meta["_teitok_tei_root"] = docs[0][1]
+        return doc
+    if vert_mode != "loose":
+        raise ValueError(f"vert_mode: strict or loose, not {vert_mode!r}")
     tei_root = _build_tei_from_vert(
         path,
         registry=registry,
@@ -309,6 +339,7 @@ def split_vert_to_teitok_files(
     spacing_mode: str = "guess",
     rename: Optional[Dict[str, str]] = None,
     allow_ambiguous_names: bool = False,
+    vert_mode: str = "strict",
 ) -> List[str]:
     """Split a VRT/vertical corpus into one TEITOK TEI file per <doc>/<text> block.
 
@@ -316,6 +347,16 @@ def split_vert_to_teitok_files(
     document boundaries marked by <doc> or <text>. OUTPUT is a directory;
     each block becomes its own TEI file with a single <div> under <body>.
     """
+    if vert_mode == "strict":
+        written: List[str] = []
+        for doc_id, tei in _strict_documents(path, registry=registry, columns=columns, spacing_mode=spacing_mode,
+                                             rename=rename, allow_ambiguous_names=allow_ambiguous_names, split=True):
+            out_path = os.path.join(out_dir, f"{doc_id}.xml")
+            _write_teitok_xml(out_path, etree.ElementTree(tei), prettyprint=False)
+            written.append(out_path)
+        return written
+    if vert_mode != "loose":
+        raise ValueError(f"vert_mode: strict or loose, not {vert_mode!r}")
     base = os.path.basename(path)
     stem, _ = os.path.splitext(base)
     when_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

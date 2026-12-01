@@ -1240,6 +1240,7 @@ def _run_convert(
         columns_opt: Optional[list[str]] = None
         rename_opt: dict = {}
         allow_ambiguous_opt = False
+        vert_mode_opt = "strict"
         opt_raw = opt_val
         for part in opt_raw.split(";"):
             part = part.strip()
@@ -1265,6 +1266,8 @@ def _run_convert(
                 rename_opt = parse_rename(val)
             elif key == "allow_ambiguous_names":
                 allow_ambiguous_opt = val.lower() in {"1", "true", "yes"}
+            elif key == "vert_mode":
+                vert_mode_opt = val.lower()
 
         if want_split:
             if output_path is None or not os.path.isdir(output_path):
@@ -1287,6 +1290,7 @@ def _run_convert(
                 spacing_mode=spacing_mode,
                 rename=rename_opt,
                 allow_ambiguous_names=allow_ambiguous_opt,
+                vert_mode=vert_mode_opt,
             )
             if args.verbose:
                 sys.stderr.write(

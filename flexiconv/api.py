@@ -116,6 +116,8 @@ def loader_kwargs_for(in_fmt_name: str, opts: dict) -> dict:
                 loader_kwargs["rename"] = parse_rename(val)
             elif key == "allow_ambiguous_names":
                 loader_kwargs["allow_ambiguous_names"] = val.lower() in ("1", "true", "yes")
+            elif key == "vert_mode" and val:
+                loader_kwargs["vert_mode"] = val.lower()
     return loader_kwargs
 
 
