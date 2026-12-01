@@ -43,7 +43,7 @@ Homepage = "https://github.com/ufal/flexiconv"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["flexiconv", "flexiconv.core", "flexiconv.io", "flexiconv.api", "flexiconv.dates", "flexiconv.dates.readers", "flexiconv.media"]
+include = ["flexiconv", "flexiconv.core", "flexiconv.io", "flexiconv.api", "flexiconv.dates", "flexiconv.dates.readers", "flexiconv.glosses", "flexiconv.media"]
 
 [project.scripts]
 flexiconv = "flexiconv.cli:main"
